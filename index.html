@@ -4,6 +4,9 @@
 <head>
   <meta charset="UTF-8" />
   <title>Gantt Builder</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Google tag (gtag.js) -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-QZRZP1JZGJ"></script>
@@ -22,7 +25,7 @@
   <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js"></script>
   <script src="https://unpkg.com/@babel/standalone@7.25.7/babel.min.js"></script>
   <script type="text/babel" data-presets="react">
-    const { useEffect, useMemo, useRef, useState } = React;
+    const { useEffect, useLayoutEffect, useMemo, useRef, useState } = React;
 
     const IconBase = ({ children, size = 16, className = "", ...props }) => (
       <svg
@@ -91,6 +94,15 @@
     );
 
     const DEFAULT_EVENT_CATEGORY = "app_interaction";
+    const DEFAULT_GANTT_FONT = "Montserrat";
+    const MENU_VIEWPORT_PADDING = 8;
+    const GANTT_FONT_OPTIONS = [
+      { value: "Montserrat", label: "Montserrat", family: "'Montserrat', Arial, sans-serif" },
+      { value: "Arial", label: "Arial", family: "Arial, Helvetica, sans-serif" },
+      { value: "Verdana", label: "Verdana", family: "Verdana, Geneva, sans-serif" },
+      { value: "Georgia", label: "Georgia", family: "Georgia, serif" },
+      { value: "Times New Roman", label: "Times New Roman", family: "'Times New Roman', Times, serif" },
+    ];
 
     function trackEvent(action, params = {}) {
       if (typeof window === "undefined") return;
@@ -100,6 +112,14 @@
       } else if (Array.isArray(window.dataLayer)) {
         window.dataLayer.push({ event: action, ...payload });
       }
+    }
+
+    function normalizeGanttFont(value) {
+      return GANTT_FONT_OPTIONS.some((option) => option.value === value) ? value : DEFAULT_GANTT_FONT;
+    }
+
+    function getGanttFontFamily(value) {
+      return GANTT_FONT_OPTIONS.find((option) => option.value === normalizeGanttFont(value))?.family ?? GANTT_FONT_OPTIONS[0].family;
     }
 
     // --- Types
@@ -163,6 +183,7 @@
         labelColWidth: 320,
         rowHeight: 56,
         colWidth: 60,
+        fontFamily: DEFAULT_GANTT_FONT,
         categories: defaultCategories.map((c) => ({ ...c })),
         rows: createStarterRows(),
         bgStripes: true,
@@ -179,6 +200,7 @@
       const [labelColWidth, setLabelColWidth] = useState(320);
       const [rowHeight, setRowHeight] = useState(56);
       const [colWidth, setColWidth] = useState(100);
+      const [fontFamily, setFontFamily] = useState(DEFAULT_GANTT_FONT);
       const [categories, setCategories] = useState(() => defaultCategories.map((c) => ({ ...c })));
       const [rows, setRows] = useState(() => createStarterRows());
       const [bgStripes, setBgStripes] = useState(true);
@@ -403,6 +425,7 @@
         setLabelColWidth(j.labelColWidth ?? defaults.labelColWidth);
         setRowHeight(j.rowHeight ?? defaults.rowHeight);
         setColWidth(j.colWidth ?? defaults.colWidth);
+        setFontFamily(normalizeGanttFont(j.fontFamily ?? defaults.fontFamily));
         setCategories(fallbackCategories);
         setRows(normalizedRows);
         setBgStripes(j.bgStripes === undefined ? defaults.bgStripes : Boolean(j.bgStripes));
@@ -419,6 +442,7 @@
           labelColWidth,
           rowHeight,
           colWidth,
+          fontFamily,
           categories,
           rows,
           bgStripes,
@@ -755,6 +779,22 @@
                       </>
                     )}
                     <div className="flex items-center justify-between gap-2">
+                      <label className="text-sm">Gantt font</label>
+                      <select
+                        value={fontFamily}
+                        onChange={(e) => {
+                          const value = normalizeGanttFont(e.target.value);
+                          setFontFamily(value);
+                          trackEvent("timeline_font_change", { font_family: value });
+                        }}
+                        className="w-40 px-2 py-1 border rounded-lg"
+                      >
+                        {GANTT_FONT_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>{option.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
                       <label className="text-sm">Label column (px)</label>
                       <input
                         type="number"
@@ -903,6 +943,7 @@
                     onAddMilestoneAt={addMilestoneAt}
                     onRemoveRow={removeRow}
                     columnWidth={colWidth}
+                    fontFamily={getGanttFontFamily(fontFamily)}
                   />
                 </div>
                 {showLoadModal && (
@@ -988,14 +1029,66 @@
       );
     }
 
-    function TimelinePreview({ rows, setRows, categories, labels, labelColWidth, rowHeight, bgStripes, onAddRowAt, onAddMilestoneAt, onRemoveRow, columnWidth }) {
+    function TimelinePreview({ rows, setRows, categories, labels, labelColWidth, rowHeight, bgStripes, onAddRowAt, onAddMilestoneAt, onRemoveRow, columnWidth, fontFamily }) {
       const cols = labels.length;
       const gridTemplate = ` ${labelColWidth}px repeat(${cols}, minmax(${columnWidth}px, 1fr))`;
       const containerRef = useRef(null);
+      const menuRef = useRef(null);
       const [menu, setMenu] = useState({ open: false, x: 0, y: 0, rowId: null });
       const [drag, setDrag] = useState(null);
       const [dragOverIndex, setDragOverIndex] = useState(null);
       const dragItemRef = useRef(null);
+
+      function closeMenu() {
+        setMenu({ open: false, x: 0, y: 0, rowId: null });
+      }
+
+      function getBoundedMenuPosition(x, y, menuWidth = 0, menuHeight = 0) {
+        const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
+        const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+        const maxX = Math.max(MENU_VIEWPORT_PADDING, viewportWidth - menuWidth - MENU_VIEWPORT_PADDING);
+        const maxY = Math.max(MENU_VIEWPORT_PADDING, viewportHeight - menuHeight - MENU_VIEWPORT_PADDING);
+
+        return {
+          x: Math.min(Math.max(MENU_VIEWPORT_PADDING, x), maxX),
+          y: Math.min(Math.max(MENU_VIEWPORT_PADDING, y), maxY),
+        };
+      }
+
+      function openContextMenu(e, rowId, rowType) {
+        e.preventDefault();
+        e.stopPropagation();
+        const nextPosition = getBoundedMenuPosition(e.clientX + 2, e.clientY + 2);
+        setMenu({ open: true, ...nextPosition, rowId });
+        trackEvent("activity_context_menu_open", { row_id: rowId, row_type: rowType });
+      }
+
+      useLayoutEffect(() => {
+        if (!menu.open || !menuRef.current) return;
+        const rect = menuRef.current.getBoundingClientRect();
+        const nextPosition = getBoundedMenuPosition(menu.x, menu.y, rect.width, rect.height);
+        if (nextPosition.x !== menu.x || nextPosition.y !== menu.y) {
+          setMenu((current) => current.open ? { ...current, ...nextPosition } : current);
+        }
+      }, [menu.open, menu.x, menu.y, categories.length]);
+
+      useEffect(() => {
+        if (!menu.open) return;
+
+        function keepMenuInViewport() {
+          if (!menuRef.current) return;
+          const rect = menuRef.current.getBoundingClientRect();
+          setMenu((current) => {
+            if (!current.open) return current;
+            const nextPosition = getBoundedMenuPosition(current.x, current.y, rect.width, rect.height);
+            if (nextPosition.x === current.x && nextPosition.y === current.y) return current;
+            return { ...current, ...nextPosition };
+          });
+        }
+
+        window.addEventListener("resize", keepMenuInViewport);
+        return () => window.removeEventListener("resize", keepMenuInViewport);
+      }, [menu.open]);
 
       useEffect(() => {
         function onMove(e) {
@@ -1095,7 +1188,7 @@
       }
 
       return (
-        <div className="w-full" onContextMenu={(e) => e.preventDefault()}>
+        <div className="w-full" style={{ fontFamily }} onContextMenu={(e) => e.preventDefault()}>
           <div className="grid" style={{ gridTemplateColumns: gridTemplate }}>
             <div></div>
             {labels.map((label, idx) => (
@@ -1203,10 +1296,7 @@
                         }}
                         onDoubleClick={() => { if (confirm('Delete this activity?')) onRemoveRow(r.id); }}
                         onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setMenu({ open: true, x: e.clientX, y: e.clientY, rowId: r.id });
-                          trackEvent("activity_context_menu_open", { row_id: r.id, row_type: r.type });
+                          openContextMenu(e, r.id, r.type);
                         }}
                         style={{
                           left: `calc((100% / ${cols}) * ${milestonePosition ?? ((Number.isFinite(r.start) ? r.start : 0) + 0.5)})`,
@@ -1230,10 +1320,7 @@
                         }}
                         onDoubleClick={() => { if (confirm('Delete this activity?')) onRemoveRow(r.id); }}
                         onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setMenu({ open: true, x: e.clientX, y: e.clientY, rowId: r.id });
-                          trackEvent("activity_context_menu_open", { row_id: r.id, row_type: r.type });
+                          openContextMenu(e, r.id, r.type);
                         }}
                         style={{
                           left: `calc((100% / ${cols}) * ${r.start})`,
@@ -1274,9 +1361,10 @@
 
           {menu.open && (
             <div
+              ref={menuRef}
               className="fixed z-50 bg-white border shadow-lg rounded-xl p-2 text-sm min-w-[220px]"
-              style={{ left: menu.x + 2, top: menu.y + 2 }}
-              onMouseLeave={() => setMenu({ open: false, x: 0, y: 0, rowId: null })}
+              style={{ left: menu.x, top: menu.y, maxWidth: "calc(100vw - 16px)", maxHeight: "calc(100vh - 16px)", overflowY: "auto" }}
+              onMouseLeave={closeMenu}
             >
               <div className="px-2 py-1 text-xs text-neutral-500">Set category</div>
               {categories.map((c) => (
@@ -1285,7 +1373,7 @@
                   onClick={() => {
                     const targetRowId = menu.rowId;
                     setRows((rs) => rs.map((r) => r.id === targetRowId ? { ...r, category: c.id } : r));
-                    setMenu({ open: false, x: 0, y: 0, rowId: null });
+                    closeMenu();
                     trackEvent("activity_change_category", { row_id: targetRowId, category_id: c.id });
                   }}
                   className="w-full flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-neutral-100"
@@ -1296,14 +1384,14 @@
               <div className="h-px my-1 bg-neutral-200" />
               <button className="w-full px-2 py-1 rounded-lg hover:bg-neutral-100 text-left" onClick={() => {
                 toggleActivityType(menu.rowId);
-                setMenu({ open: false, x: 0, y: 0, rowId: null });
+                closeMenu();
               }}>
                 {rows.find(x => x.id === menu.rowId)?.type === 'milestone' ? 'Convert to Activity' : 'Convert to Milestone'}
               </button>
               <div className="h-px my-1 bg-neutral-200" />
-              <button className="w-full px-2 py-1 rounded-lg hover:bg-neutral-100 text-left" onClick={() => { onAddRowAt(rows.findIndex(r => r.id === menu.rowId) + 1); setMenu({ open: false, x: 0, y: 0, rowId: null }); }}>Add activity below</button>
-              <button className="w-full px-2 py-1 rounded-lg hover:bg-neutral-100 text-left" onClick={() => { onAddMilestoneAt(rows.findIndex(r => r.id === menu.rowId) + 1); setMenu({ open: false, x: 0, y: 0, rowId: null }); }}>Add milestone below</button>
-              <button className="w-full px-2 py-1 rounded-lg hover:bg-neutral-100 text-left text-red-600" onClick={() => { onRemoveRow(menu.rowId); setMenu({ open: false, x: 0, y: 0, rowId: null }); }}>Delete activity</button>
+              <button className="w-full px-2 py-1 rounded-lg hover:bg-neutral-100 text-left" onClick={() => { onAddRowAt(rows.findIndex(r => r.id === menu.rowId) + 1); closeMenu(); }}>Add activity below</button>
+              <button className="w-full px-2 py-1 rounded-lg hover:bg-neutral-100 text-left" onClick={() => { onAddMilestoneAt(rows.findIndex(r => r.id === menu.rowId) + 1); closeMenu(); }}>Add milestone below</button>
+              <button className="w-full px-2 py-1 rounded-lg hover:bg-neutral-100 text-left text-red-600" onClick={() => { onRemoveRow(menu.rowId); closeMenu(); }}>Delete activity</button>
             </div>
           )}
         </div>
